@@ -188,10 +188,15 @@ static int next_own(int c, int d) {
     return c;
 }
 
+/* race distances: 1/4, 1/2 and 1 mile */
+static const float DIST[3] = { QUARTER, QUARTER * 2, QUARTER * 4 };
+static const char *DNAME[3] = { "1/4 MILE", "1/2 MILE", "1 MILE" };
+
 int main(void) {
     int home = 0, shop = 0, part = 0, noson = 0, state = HOME, sel = 0, rsel = 1, stage = 1, tc = 1, autom = 0, i, msgT = 0, frame = 0, won = 0, prize = 0;
     const char *msg = "";
-    float t = 0, mine = 0, theirs = 0, best = 0;
+    float t = 0, mine = 0, theirs = 0, best[3] = {0, 0, 0};
+    int dist = 0;
     unsigned int old = 0, seed = 1;
     Sim me, rv;
     Spec ms, rs;
@@ -237,6 +242,8 @@ int main(void) {
             if (d) sel = next_own(sel, d);
             if (stage + side >= 1 && stage + side <= 3) stage += side;
             if (hit & PSP_CTRL_SELECT) tc = !tc;
+            if (hit & PSP_CTRL_LTRIGGER) dist = (dist + 2) % 3;
+            if (hit & PSP_CTRL_RTRIGGER) dist = (dist + 1) % 3;
             if (back) state = HOME;
             else go = ok;
         } else if (state == GARAGE) {
@@ -308,14 +315,14 @@ int main(void) {
                 sim_step(&me, &ms, gas && !mine, mine > 0 || (pad.Buttons & PSP_CTRL_SQUARE),
                          noson && !mine, autom, 1.0f / 120);
                 sim_step(&rv, &rs, t > 0.1f, 0, 0, 1, 1.0f / 120);
-                if (!mine && me.pos >= QUARTER) mine = t;
-                if (!theirs && rv.pos >= QUARTER) theirs = t;
+                if (!mine && me.pos >= DIST[dist]) mine = t;
+                if (!theirs && rv.pos >= DIST[dist]) theirs = t;
             }
-            if ((mine && t > mine + 1.5f) || t > 60) {
+            if ((mine && t > mine + 1.5f) || t > 180) {
                 state = RESULT;
-                if (mine && (!best || mine < best)) best = mine;
+                if (mine && (!best[dist] || mine < best[dist])) best[dist] = mine;
                 won = mine && (!theirs || mine <= theirs);
-                prize = won ? 300 * stage * stage : 50;   /* small payout even if you lose */
+                prize = won ? 300 * stage * stage * (1 << dist) : 50;   /* small payout even if you lose */
                 sv.cash += prize;
                 save_game();
             }
@@ -330,7 +337,7 @@ int main(void) {
         if (state == RACE && me.vel > 30)          /* speed lines */
             for (i = 0; i < 10; i++)
                 rect(480 - (frame * 23 + i * 97) % 560, 130 + (i * 53) % 135, (int)me.vel / 2, 1, RGB(170,170,190));
-        if (state >= COUNT) rect(96 + (int)((QUARTER - me.pos) * 20), 120, 8, 152, RGB(255,255,255));
+        if (state >= COUNT) rect(96 + (int)((DIST[dist] - me.pos) * 20), 120, 8, 152, RGB(255,255,255));
         if (state < COUNT) {
             int id = state == DEALER ? shop : sel;
             rect(96, 8, 288, 140, RGB(15,18,30));
@@ -371,6 +378,7 @@ int main(void) {
                 for (i = 0; i < 8; i++)
                     if (own[i]) TEXT(15, 5 + i, "%-16s %4d HP", CARS[i].name, (int)stage_hp(i, sv.up[i][0]));
                 TEXT(15, 15, "RIVAL %d  (left/right)", stage);
+                TEXT(15, 16, "%s  (L/R)", DNAME[dist]);
                 TEXT(1, 30, "TC %s (select)  %s (triangle)", tc ? "ON" : "OFF", autom ? "AUTO" : "MANUAL");
                 TEXT(30, 32, "X = race  O = back");
             } else if (state == GARAGE) {
@@ -393,13 +401,13 @@ int main(void) {
             }
         } else {
             TEXT(1, 1, "GEAR %d  %3d KM/H", me.gear + 1, (int)(me.vel * 3.6f));
-            TEXT(46, 1, "%d M", me.pos < QUARTER ? (int)(QUARTER - me.pos) : 0);
+            TEXT(46, 1, "%d M", me.pos < DIST[dist] ? (int)(DIST[dist] - me.pos) : 0);
             TEXT(1, 32, "X gas  O nitro on/off  [] brake  L/R shift");
             if (msgT > 0) { msgT--; TEXT(27, 8, "%s", msg); }
             if (state == RESULT) {
                 TEXT(22, 8, won ? "YOU WIN!" : "YOU LOSE");
                 TEXT(22, 14, "+$%d", prize);
-                TEXT(18, 10, "TIME %.2f  BEST %.2f", mine, best);
+                TEXT(18, 10, "TIME %.2f  BEST %.2f", mine, best[dist]);
                 TEXT(17, 12, "X = again   O = menu");
             }
         }
