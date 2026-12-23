@@ -4,6 +4,7 @@
 #include <pspdebug.h>
 #include <pspgu.h>
 #include <psppower.h>
+#include <stdio.h>
 #include "sim.h"
 
 PSP_MODULE_INFO("PixelDrag", 0, 1, 0);
@@ -132,7 +133,7 @@ enum { MENU, COUNT, RACE, RESULT };
 
 static float stage_hp(int c, int st) {
     float hp = CARS[c].hp;
-    return hp + (1750 + 0.5f * hp - hp) * (st == 1 ? 0.35f : st == 2 ? 0.7f : 1.0f);
+    return hp + (1750 + 0.5f * hp - hp) * (st == 0 ? 0.0f : st == 1 ? 0.35f : st == 2 ? 0.7f : 1.0f);
 }
 
 #define TEXT(cx, cy, ...) (pspDebugScreenSetXY(cx, cy), pspDebugScreenPrintf(__VA_ARGS__))
@@ -144,8 +145,24 @@ static int cb_thread(SceSize n, void *p) {
     return 0;
 }
 
+/* garage: cash and upgrade levels (0-3) per car: engine, tires, nitrous */
+static struct { int cash; unsigned char up[8][3]; } sv;
+
+static void load_game(void) {
+    FILE *f = fopen("save.dat", "rb");
+    int i, j;
+    if (!f) return;
+    if (fread(&sv, sizeof sv, 1, f) != 1) { sv.cash = 0; for (i = 0; i < 8; i++) for (j = 0; j < 3; j++) sv.up[i][j] = 0; }
+    fclose(f);
+    for (i = 0; i < 8; i++) for (j = 0; j < 3; j++) if (sv.up[i][j] > 3) sv.up[i][j] = 3;
+}
+static void save_game(void) {
+    FILE *f = fopen("save.dat", "wb");
+    if (f) { fwrite(&sv, sizeof sv, 1, f); fclose(f); }
+}
+
 int main(void) {
-    int state = MENU, sel = 0, rsel = 1, stage = 1, tc = 1, autom = 0, i, msgT = 0, frame = 0;
+    int state = MENU, sel = 0, rsel = 1, stage = 1, tc = 1, autom = 0, i, msgT = 0, frame = 0, won = 0, prize = 0;
     const char *msg = "";
     float t = 0, mine = 0, theirs = 0, best = 0;
     unsigned int old = 0, seed = 1;
@@ -159,6 +176,7 @@ int main(void) {
     int th = sceKernelCreateThread("cb", cb_thread, 0x11, 0xFA0, 0, 0);
     if (th >= 0) sceKernelStartThread(th, 0, 0);
     scePowerSetClockFrequency(333, 333, 166);
+    load_game();
 
     pspDebugScreenInitEx(0, PSP_DISPLAY_PIXEL_FORMAT_8888, 0);
     pspDebugScreenEnableBackColor(0);
@@ -187,20 +205,28 @@ int main(void) {
             if ((hit & PSP_CTRL_LEFT) && stage > 1) stage--;
             if ((hit & PSP_CTRL_RIGHT) && stage < 3) stage++;
             if (hit & PSP_CTRL_SELECT) tc = !tc;
+            int k = (hit & PSP_CTRL_SQUARE) ? 0 : (hit & PSP_CTRL_LTRIGGER) ? 1 : (hit & PSP_CTRL_RTRIGGER) ? 2 : -1;
+            if (k >= 0 && sv.up[sel][k] < 3 && sv.cash >= 300 * (sv.up[sel][k] + 1)) {
+                sv.cash -= 300 * (sv.up[sel][k] + 1);
+                sv.up[sel][k]++;
+                save_game();
+            }
         }
         if (state == RESULT && (hit & PSP_CTRL_CIRCLE)) {
             state = MENU;
             sim_reset(&me);
             sim_reset(&rv);
         } else if ((state == MENU || state == RESULT) && (hit & PSP_CTRL_CROSS)) {
-            ms = (Spec){stage_hp(sel, stage), CARS[sel].mass,
-                        CARS[sel].mu * (1 + 0.04f * stage), CARS[sel].fin, CARS[sel].layout, tc};
-            rs = ms;
-            rs.hp *= 0.90f + (seed % 9) * 0.01f;
+            ms = (Spec){stage_hp(sel, sv.up[sel][0]), CARS[sel].mass,
+                        CARS[sel].mu * (1 + 0.08f * sv.up[sel][1]), CARS[sel].fin, CARS[sel].layout, tc};
+            rs = ms;                              /* rival: your car, tuned to the difficulty */
+            rs.hp = stage_hp(sel, stage - 1) * (0.90f + (seed % 9) * 0.01f);
+            rs.mu = CARS[sel].mu * (1 + 0.08f * (stage - 1));
             rs.tc = 1;
             rsel = (sel + 1 + seed % 7) % 8;
             sim_reset(&me);
             sim_reset(&rv);
+            me.nos = 3.0f + sv.up[sel][2];
             t = -3;
             mine = theirs = 0;
             state = COUNT;
@@ -237,6 +263,10 @@ int main(void) {
             if ((mine && t > mine + 1.5f) || t > 60) {
                 state = RESULT;
                 if (mine && (!best || mine < best)) best = mine;
+                won = mine && (!theirs || mine <= theirs);
+                prize = won ? 300 * stage * stage : 50;   /* small payout even if you lose */
+                sv.cash += prize;
+                save_game();
             }
         }
 
@@ -266,7 +296,7 @@ int main(void) {
             rect(140 + i * 200 / 7200, 24, (state == COUNT ? 1200 : 550) * 200 / 7200, 3, RGB(255,230,60));
             rect(140, 28, (int)(me.rpm * 200 / RED_RPM), 8,
                  me.rpm > 6600 ? RGB(240,60,40) : RGB(80,220,100));
-            rect(140, 40, (int)((me.nos > 0 ? me.nos : 0) * 40), 4, RGB(70,140,255));
+            rect(140, 40, (int)((me.nos > 0 ? me.nos : 0) * 32), 4, RGB(70,140,255));
             if (state == COUNT)
                 for (i = 0; i < 3; i++)
                     rect(210 + i * 24, 52, 16, 16,
@@ -279,8 +309,15 @@ int main(void) {
         pspDebugScreenSetOffset((int)fb);
         if (state == MENU) {
             TEXT(22, 1, "SELECT YOUR CAR");
-            for (i = 0; i < 8; i++) TEXT(15, 3 + i, "%-16s %4d HP", CARS[i].name, (int)stage_hp(i, stage));
-            TEXT(1, 30, "STAGE %d (left/right)  TC %s (select)  %s (triangle)",
+            for (i = 0; i < 8; i++) TEXT(15, 3 + i, "%-16s %4d HP", CARS[i].name, (int)stage_hp(i, sv.up[i][0]));
+            TEXT(1, 16, "CASH $%d", sv.cash);
+            static const char *part[3] = { "[] ENGINE", "L  TIRES ", "R  NITRO " };
+            for (i = 0; i < 3; i++) {
+                int lv = sv.up[sel][i];
+                if (lv < 3) TEXT(1, 18 + i, "%s  LV %d  buy $%d", part[i], lv, 300 * (lv + 1));
+                else TEXT(1, 18 + i, "%s  LV 3  MAX", part[i]);
+            }
+            TEXT(1, 30, "RIVAL %d (left/right)  TC %s (select)  %s (triangle)",
                  stage, tc ? "ON" : "OFF", autom ? "AUTO" : "MANUAL");
             TEXT(22, 32, "X = RACE");
         } else {
@@ -289,7 +326,8 @@ int main(void) {
             TEXT(1, 32, "X gas  O nos  [] brake  L/R shift");
             if (msgT > 0) { msgT--; TEXT(27, 8, "%s", msg); }
             if (state == RESULT) {
-                TEXT(22, 8, mine && (!theirs || mine <= theirs) ? "YOU WIN!" : "YOU LOSE");
+                TEXT(22, 8, won ? "YOU WIN!" : "YOU LOSE");
+                TEXT(22, 14, "+$%d", prize);
                 TEXT(18, 10, "TIME %.2f  BEST %.2f", mine, best);
                 TEXT(17, 12, "X = again   O = menu");
             }
