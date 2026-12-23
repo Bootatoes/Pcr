@@ -278,6 +278,7 @@ int main(void) {
             mine = theirs = 0;
             state = COUNT;
         } else if (state == COUNT) {
+            if (back) noson = !noson;             /* arm nitro before the start */
             me.rpm += gas ? 140.0f : -180.0f;   /* tap X to hold the revs */
             if (me.rpm > 7000) me.rpm = 6600;
             if (me.rpm < 1000) me.rpm = 1000;
@@ -287,6 +288,7 @@ int main(void) {
                 if (me.rpm >= 4000 && me.rpm <= 5200) { me.bonus = 0.15f; msg = "PERFECT LAUNCH"; }
                 else if (me.rpm > 5200) { me.bonus = -0.20f; msg = "WHEELSPIN!"; }
                 else { me.bonus = -0.10f; msg = "BOGGED"; }
+                if (noson && me.nos > 0) me.bonus += 0.15f;   /* nitro head start */
             }
         } else if (state == RACE) {
             if (back) noson = !noson;                 /* tap O: nitro on/off */
@@ -355,6 +357,7 @@ int main(void) {
                          t > -3 + i ? RGB(250,190,30) : RGB(70,60,40));
         }
         ox = oy = 0;
+        if (state == COUNT && noson) TEXT(24, 8, "NITRO ARMED");
         if (state < COUNT) {
             TEXT(1, 32, "CASH $%d", sv.cash);
             if (state == HOME) {
