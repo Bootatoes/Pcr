@@ -5,6 +5,7 @@
 #include <pspgu.h>
 #include <psppower.h>
 #include <stdio.h>
+#include <stdarg.h>
 #include "sim.h"
 
 PSP_MODULE_INFO("PixelDrag", 0, 1, 0);
@@ -136,7 +137,26 @@ static float stage_hp(int c, int st) {
     return hp + (1750 + 0.5f * hp - hp) * (st == 0 ? 0.0f : st == 1 ? 0.35f : st == 2 ? 0.7f : 1.0f);
 }
 
-#define TEXT(cx, cy, ...) (pspDebugScreenSetXY(cx, cy), pspDebugScreenPrintf(__VA_ARGS__))
+/* text drawn with the GPU, using the PSP debug font (8x8 per letter) */
+extern unsigned char msx[];
+static void text(int cx, int cy, const char *fmt, ...) {
+    char buf[64];
+    int i, r, c, n;
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    for (i = 0; buf[i]; i++) {
+        const unsigned char *g = msx + (unsigned char)buf[i] * 8;
+        for (r = 0; r < 8; r++)
+            for (c = 0; c < 8; c += n) {
+                int on = g[r] & (128 >> c);
+                for (n = 1; c + n < 8 && !(g[r] & (128 >> (c + n))) == !on; n++);
+                if (on) rect((cx + i) * 8 + c, cy * 8 + r, n, 1, RGB(255,255,255));
+            }
+    }
+}
+#define TEXT text
 
 static int exit_cb(int a, int b, void *c) { sceKernelExitGame(); return 0; }
 static int cb_thread(SceSize n, void *p) {
@@ -168,7 +188,6 @@ int main(void) {
     unsigned int old = 0, seed = 1;
     Sim me, rv;
     Spec ms, rs;
-    void *fb = 0;
     SceCtrlData pad;
     sim_reset(&me);
     sim_reset(&rv);
@@ -302,11 +321,7 @@ int main(void) {
                     rect(210 + i * 24, 52, 16, 16,
                          t > -3 + i ? RGB(250,190,30) : RGB(70,60,40));
         }
-        flush();
-        sceGuFinish();
-        sceGuSync(0, 0);
-
-        pspDebugScreenSetOffset((int)fb);
+        ox = oy = 0;
         if (state == MENU) {
             TEXT(22, 1, "SELECT YOUR CAR");
             for (i = 0; i < 8; i++) TEXT(15, 3 + i, "%-16s %4d HP", CARS[i].name, (int)stage_hp(i, sv.up[i][0]));
@@ -332,8 +347,11 @@ int main(void) {
                 TEXT(17, 12, "X = again   O = menu");
             }
         }
+        flush();
+        sceGuFinish();
+        sceGuSync(0, 0);
         sceDisplayWaitVblankStart();
-        fb = sceGuSwapBuffers();
+        sceGuSwapBuffers();
     }
     return 0;
 }
