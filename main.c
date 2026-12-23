@@ -192,6 +192,21 @@ static int next_own(int c, int d) {
 static const float DIST[3] = { QUARTER, QUARTER * 2, QUARTER * 4 };
 static const char *DNAME[3] = { "1/4 MILE", "1/2 MILE", "1 MILE" };
 
+/* tuning: final drive per car, -2 (short, quicker) to +2 (long, faster top end) */
+static signed char gearing[8];
+static const char *GNAME[5] = { "SHORT+", "SHORT", "STOCK", "LONG", "LONG+" };
+static float final_drive(int c) { return CARS[c].fin * (1.0f - 0.13f * gearing[c]); }
+static void save_tune(void) {
+    FILE *f = fopen("tune.dat", "wb");
+    if (f) { fwrite(gearing, sizeof gearing, 1, f); fclose(f); }
+}
+static void load_tune(void) {
+    FILE *f = fopen("tune.dat", "rb");
+    int i;
+    if (f) { if (fread(gearing, sizeof gearing, 1, f) != 1) gearing[0] = 0; fclose(f); }
+    for (i = 0; i < 8; i++) if (gearing[i] < -2 || gearing[i] > 2) gearing[i] = 0;
+}
+
 int main(void) {
     int home = 0, shop = 0, part = 0, noson = 0, state = HOME, sel = 0, rsel = 1, stage = 1, tc = 1, autom = 0, i, msgT = 0, frame = 0, won = 0, prize = 0;
     const char *msg = "";
@@ -209,6 +224,7 @@ int main(void) {
     scePowerSetClockFrequency(333, 333, 166);
     load_game();
     load_cars();
+    load_tune();
 
     pspDebugScreenInitEx(0, PSP_DISPLAY_PIXEL_FORMAT_8888, 0);
     pspDebugScreenEnableBackColor(0);
@@ -247,9 +263,13 @@ int main(void) {
             if (back) state = HOME;
             else go = ok;
         } else if (state == GARAGE) {
-            part = (part + d + 3) % 3;
+            part = (part + d + 4) % 4;
             if (side) sel = next_own(sel, side);
-            if (ok && sv.up[sel][part] < 3 && sv.cash >= 300 * (sv.up[sel][part] + 1)) {
+            if (ok && part == 3) {          /* gearing is free: X cycles */
+                gearing[sel] = gearing[sel] >= 2 ? -2 : gearing[sel] + 1;
+                save_tune();
+            }
+            if (ok && part < 3 && sv.up[sel][part] < 3 && sv.cash >= 300 * (sv.up[sel][part] + 1)) {
                 sv.cash -= 300 * (sv.up[sel][part] + 1);
                 sv.up[sel][part]++;
                 save_game();
@@ -272,8 +292,9 @@ int main(void) {
         if (go) {
             noson = 0;
             ms = (Spec){stage_hp(sel, sv.up[sel][0]), CARS[sel].mass,
-                        CARS[sel].mu * (1 + 0.08f * sv.up[sel][1]), CARS[sel].fin, CARS[sel].layout, tc};
+                        CARS[sel].mu * (1 + 0.08f * sv.up[sel][1]), final_drive(sel), CARS[sel].layout, tc};
             rs = ms;                              /* rival: your car, tuned to the difficulty */
+            rs.fin = CARS[sel].fin;
             rs.hp = stage_hp(sel, stage - 1) * (0.90f + (seed % 9) * 0.01f);
             rs.mu = CARS[sel].mu * (1 + 0.08f * (stage - 1));
             rs.tc = 1;
@@ -390,6 +411,8 @@ int main(void) {
                     if (lv < 3) TEXT(14, 8 + i * 2, "%-7s LV %d  buy $%d", pn[i], lv, 300 * (lv + 1));
                     else TEXT(14, 8 + i * 2, "%-7s LV 3  MAX", pn[i]);
                 }
+                TEXT(14, 14, "GEARING %s  (free)", GNAME[gearing[sel] + 2]);
+                TEXT(14, 16, "6TH GEAR LIMIT %d KMH", (int)(7200 / 9.5493f * 0.31f / (0.66f * final_drive(sel) * 0.8f) * 3.6f));
                 TEXT(22, 32, "left/right car  X = buy  O = back");
             } else {
                 TEXT(22, 2, "DEALERSHIP");
