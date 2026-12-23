@@ -3,6 +3,7 @@
 #include <pspctrl.h>
 #include <pspdebug.h>
 #include <pspgu.h>
+#include <psppower.h>
 #include "sim.h"
 
 PSP_MODULE_INFO("PixelDrag", 0, 1, 0);
@@ -13,12 +14,21 @@ PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER);
 static unsigned int __attribute__((aligned(16))) list[262144];
 typedef struct { unsigned int c; short x, y, z; } Vtx;
 
+#define VMAX 8192
+static Vtx *vb;
+static int vn = 0, ox = 0, oy = 0; /* ox, oy: screen shake */
+
+static void flush(void) {
+    if (vn) sceGuDrawArray(GU_SPRITES, GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D, vn, 0, vb);
+    vn = 0;
+}
+static void begin(void) { vb = sceGuGetMemory(VMAX * sizeof(Vtx)); vn = 0; }
 static void rect(int x, int y, int w, int h, unsigned int c) {
-    if (x >= 480 || x + w <= 0) return;
-    Vtx *v = sceGuGetMemory(2 * sizeof(Vtx));
-    v[0].c = c; v[0].x = x;     v[0].y = y;     v[0].z = 0;
-    v[1].c = c; v[1].x = x + w; v[1].y = y + h; v[1].z = 0;
-    sceGuDrawArray(GU_SPRITES, GU_COLOR_8888 | GU_VERTEX_16BIT | GU_TRANSFORM_2D, 2, 0, v);
+    if (w <= 0 || x >= 480 || x + w <= 0) return;
+    if (vn + 2 > VMAX) { flush(); begin(); }
+    x += ox; y += oy;
+    vb[vn++] = (Vtx){c, x, y, 0};
+    vb[vn++] = (Vtx){c, x + w, y + h, 0};
 }
 
 static const char *art[11] = {
@@ -34,6 +44,19 @@ static const char *art[11] = {
  "KDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDK",
  ".KKKKKKKKKKKKKKKKKKKKKKKKKKKKKK." };
 
+static const char *hatch[11] = {
+ "................................",
+ ".....KKKKKKKKKKKKKK.............",
+ "....KHHHHHHHHHHHHHHK............",
+ "...KBWWWWWWKBKWWWWWBK...........",
+ "..KBWWWWWWWKBKWWWWWWBK..........",
+ ".KBBBBBBBBBBBBBBBBBBBBKKKKKK....",
+ ".KHHHHHHHHHHHHHHHHHHHHHHHHHHKK..",
+ "KRBBBBBBBBBBBBBKKBBBBBBBBBBBYYK.",
+ "KRBBBBBBBBBBBBBBBBBBBBBBBBBBBBK.",
+ "KDDDDDDDDDDDDDDDDDDDDDDDDDDDDDK.",
+ ".KKKKKKKKKKKKKKKKKKKKKKKKKKKKK.." };
+
 static void disc(int cx, int cy, int r, unsigned int c) {
     int dy, w;
     for (dy = -r; dy < r; dy++) {
@@ -42,16 +65,18 @@ static void disc(int cx, int cy, int r, unsigned int c) {
     }
 }
 
-static void car(int x, int y, unsigned int body, int spin) {
-    int r, c, i;
+static void car(int x, int y, unsigned int body, int spin, int fwd) {
+    int r, c, i, n;
+    const char **a = fwd ? hatch : art;
     unsigned int dark = 0xff000000u | ((body >> 1) & 0x7f7f7f);
     unsigned int light = body | 0x00606060;
     rect(x + 4, y + 40, 90, 4, RGB(25,25,30));     /* shadow */
     for (r = 0; r < 11; r++)
-        for (c = 0; c < 32; c++) {
-            char p = art[r][c];
+        for (c = 0; c < 32; c += n) {
+            char p = a[r][c];
+            for (n = 1; c + n < 32 && a[r][c + n] == p; n++);
             if (p == '.') continue;
-            rect(x + c * 3, y + r * 3, 3, 3,
+            rect(x + c * 3, y + r * 3, n * 3, 3,
                 p == 'B' ? body : p == 'H' ? light : p == 'D' ? dark :
                 p == 'W' ? RGB(130,205,235) : p == 'Y' ? RGB(255,235,130) :
                 p == 'R' ? RGB(255,60,60) : RGB(15,15,20));
@@ -67,8 +92,8 @@ static void car(int x, int y, unsigned int body, int spin) {
 
 static void scenery(float x) {
     int i, j, k;
-    for (i = 0; i < 12; i++)                       /* sunset sky */
-        rect(0, i * 10, 480, 10, RGB(30 + i * 18, 20 + i * 7, 80 + i * 3));
+    for (i = 0; i < 30; i++)                       /* sunset sky */
+        rect(0, i * 4, 480, 4, RGB(30 + i * 7, 20 + i * 3, 80 + i));
     disc(360, 70, 26, RGB(255,215,120));
     for (i = -1; i < 5; i++)                       /* mountains */
         for (j = 0; j < 14; j++)
@@ -84,6 +109,10 @@ static void scenery(float x) {
                     rect(bx + 5 + k * 9, j, 4, 4, RGB(250,205,95));
     }
     rect(0, 120, 480, 152, RGB(48,48,56));         /* road */
+    for (i = 0; i < 9; i++)                        /* lane dashes */
+        rect(i * 64 - (int)(x * 20) % 64, 194, 30, 3, RGB(225,200,90));
+    for (i = 0; i < 3; i++)                        /* street lights */
+        { k = i * 220 - (int)(x * 9) % 220; rect(k, 66, 3, 56, RGB(20,18,30)); rect(k - 8, 66, 14, 4, RGB(255,235,170)); }
     for (i = 0; i < 17; i++)                       /* kerbs */
         rect(i * 32 - (int)(x * 12) % 64, 120, 32, 6,
              i & 1 ? RGB(230,230,230) : RGB(210,50,50));
@@ -108,8 +137,16 @@ static float stage_hp(int c, int st) {
 
 #define TEXT(cx, cy, ...) (pspDebugScreenSetXY(cx, cy), pspDebugScreenPrintf(__VA_ARGS__))
 
+static int exit_cb(int a, int b, void *c) { sceKernelExitGame(); return 0; }
+static int cb_thread(SceSize n, void *p) {
+    sceKernelRegisterExitCallback(sceKernelCreateCallback("exit", exit_cb, NULL));
+    sceKernelSleepThreadCB();
+    return 0;
+}
+
 int main(void) {
-    int state = MENU, sel = 0, rsel = 1, stage = 1, tc = 1, autom = 1, i;
+    int state = MENU, sel = 0, rsel = 1, stage = 1, tc = 1, autom = 0, i, msgT = 0, frame = 0;
+    const char *msg = "";
     float t = 0, mine = 0, theirs = 0, best = 0;
     unsigned int old = 0, seed = 1;
     Sim me, rv;
@@ -118,6 +155,10 @@ int main(void) {
     SceCtrlData pad;
     sim_reset(&me);
     sim_reset(&rv);
+
+    int th = sceKernelCreateThread("cb", cb_thread, 0x11, 0xFA0, 0, 0);
+    if (th >= 0) sceKernelStartThread(th, 0, 0);
+    scePowerSetClockFrequency(333, 333, 166);
 
     pspDebugScreenInitEx(0, PSP_DISPLAY_PIXEL_FORMAT_8888, 0);
     pspDebugScreenEnableBackColor(0);
@@ -164,12 +205,25 @@ int main(void) {
             mine = theirs = 0;
             state = COUNT;
         } else if (state == COUNT) {
-            me.rpm += ((gas ? 4200.0f : 1000.0f) - me.rpm) * 0.15f;
+            me.rpm += gas ? 140.0f : -180.0f;   /* tap X to hold the revs */
+            if (me.rpm > 7000) me.rpm = 6600;
+            if (me.rpm < 1000) me.rpm = 1000;
             t += 1.0f / 60;
-            if (t >= 0) { state = RACE; t = 0; }
+            if (t >= 0) {
+                state = RACE; t = 0; msgT = 60; me.bonusT = 1.2f;
+                if (me.rpm >= 4000 && me.rpm <= 5200) { me.bonus = 0.15f; msg = "PERFECT LAUNCH"; }
+                else if (me.rpm > 5200) { me.bonus = -0.20f; msg = "WHEELSPIN!"; }
+                else { me.bonus = -0.10f; msg = "BOGGED"; }
+            }
         } else if (state == RACE) {
             if (!autom && me.shiftT <= 0) {
-                if ((hit & PSP_CTRL_RTRIGGER) && me.gear < 5) { me.gear++; me.shiftT = 0.14f; }
+                if ((hit & PSP_CTRL_RTRIGGER) && me.gear < 5) {
+                    msgT = 45; me.bonus = 0; me.bonusT = 0;
+                    if (me.rpm >= 6500 && me.rpm <= 7050) { me.shiftT = 0.05f; me.bonus = 0.12f; me.bonusT = 0.7f; msg = "PERFECT SHIFT"; }
+                    else if (me.rpm >= 6000) { me.shiftT = 0.11f; msg = "GOOD"; }
+                    else { me.shiftT = 0.22f; msg = "EARLY"; }
+                    me.gear++;
+                }
                 if ((hit & PSP_CTRL_LTRIGGER) && me.gear > 0) { me.gear--; me.shiftT = 0.14f; }
             }
             for (i = 0; i < 2; i++) {
@@ -187,16 +241,29 @@ int main(void) {
         }
 
         sceGuStart(GU_DIRECT, list);
+        begin();
+        frame++;
+        int boost = state == RACE && (pad.Buttons & PSP_CTRL_CIRCLE) && me.nos > 0;
+        ox = boost ? (frame & 2) - 1 : 0; oy = boost ? (frame & 1) : 0;
         scenery(me.pos);
+        if (state == RACE && me.vel > 30)          /* speed lines */
+            for (i = 0; i < 10; i++)
+                rect(480 - (frame * 23 + i * 97) % 560, 130 + (i * 53) % 135, (int)me.vel / 2, 1, RGB(170,170,190));
         rect(96 + (int)((QUARTER - me.pos) * 20), 120, 8, 152, RGB(255,255,255));
         if (state == MENU) {
             rect(110, 8, 260, 108, RGB(15,18,30));
             rect(112, 24 + sel * 8, 256, 8, RGB(40,100,200));
-            car(192, 190, CARS[sel].col, 0);
+            car(192, 190, CARS[sel].col, 0, CARS[sel].layout == 0);
         } else {
-            car(24 + (int)((rv.pos - me.pos) * 20), 142, CARS[rsel].col, (int)rv.pos & 1);
-            car(24, 204, CARS[sel].col, (int)me.pos & 1);
+            car(24 + (int)((rv.pos - me.pos) * 20), 142, CARS[rsel].col, (int)rv.pos & 1, CARS[rsel].layout == 0);
+            if (boost) {                           /* nitrous flame */
+                rect(2 + (frame & 3) * 2, 230, 24, 6, RGB(60,140,255));
+                rect(14, 232, 12, 2, RGB(230,250,255));
+            }
+            car(24, 204, CARS[sel].col, (int)me.pos & 1, CARS[sel].layout == 0);
             rect(140, 28, 200, 8, RGB(20,20,20));
+            i = state == COUNT ? 4000 : 6500;      /* target zone */
+            rect(140 + i * 200 / 7200, 24, (state == COUNT ? 1200 : 550) * 200 / 7200, 3, RGB(255,230,60));
             rect(140, 28, (int)(me.rpm * 200 / RED_RPM), 8,
                  me.rpm > 6600 ? RGB(240,60,40) : RGB(80,220,100));
             rect(140, 40, (int)((me.nos > 0 ? me.nos : 0) * 40), 4, RGB(70,140,255));
@@ -205,6 +272,7 @@ int main(void) {
                     rect(210 + i * 24, 52, 16, 16,
                          t > -3 + i ? RGB(250,190,30) : RGB(70,60,40));
         }
+        flush();
         sceGuFinish();
         sceGuSync(0, 0);
 
@@ -219,6 +287,7 @@ int main(void) {
             TEXT(1, 1, "GEAR %d  %3d KM/H", me.gear + 1, (int)(me.vel * 3.6f));
             TEXT(46, 1, "%d M", me.pos < QUARTER ? (int)(QUARTER - me.pos) : 0);
             TEXT(1, 32, "X gas  O nos  [] brake  L/R shift");
+            if (msgT > 0) { msgT--; TEXT(27, 8, "%s", msg); }
             if (state == RESULT) {
                 TEXT(22, 8, mine && (!theirs || mine <= theirs) ? "YOU WIN!" : "YOU LOSE");
                 TEXT(18, 10, "TIME %.2f  BEST %.2f", mine, best);

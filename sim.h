@@ -1,6 +1,6 @@
 // Simplified drag-race physics for the DS port (no libm needed, float only).
 #pragma once
-typedef struct { float pos, vel, rpm; int gear; float shiftT, nos; int spinning, limiter; } Sim;
+typedef struct { float pos, vel, rpm; int gear; float shiftT, nos; int spinning, limiter; float bonus, bonusT; } Sim; // bonus: extra force from a good launch/shift
 typedef struct { float hp, mass, mu, fin; int layout; int tc; } Spec; // layout 0 FWD, 1 RWD, 2 AWD
 #define RED_RPM 7200.0f
 #define QUARTER 402.336f
@@ -14,7 +14,7 @@ static float tshape(float r) {
     if (r < 4200) return .55f + .45f * (r - 1000) / 3200;
     return 1.f - .20f * (r - 4200) / (RED_RPM - 4200);
 }
-static void sim_reset(Sim *s) { s->pos = s->vel = 0; s->rpm = 1000; s->gear = 0; s->shiftT = 0; s->nos = 3.0f; s->spinning = 0; s->limiter = 0; }
+static void sim_reset(Sim *s) { s->pos = s->vel = 0; s->rpm = 1000; s->gear = 0; s->shiftT = 0; s->nos = 3.0f; s->spinning = 0; s->limiter = 0; s->bonus = s->bonusT = 0; }
 static void sim_step(Sim *s, const Spec *p, int throttle, int brake, int nitro, int autoShift, float dt) {
     const float rw = 0.31f, g = GEARS[s->gear] * p->fin * FINAL_MUL;
     float wrpm = s->vel / rw * g * 9.5493f, rpm = wrpm;
@@ -32,6 +32,7 @@ static void sim_step(Sim *s, const Spec *p, int throttle, int brake, int nitro, 
             if (nitro && s->nos > 0) { F *= 1.35f; s->nos -= dt; }
         }
     }
+    if (s->bonusT > 0) { F *= 1 + s->bonus; s->bonusT -= dt; }
     float frac = p->layout == 2 ? 1.0f : (p->layout == 1 ? 0.72f : 0.58f);
     float lim = p->mu * ARCADE_GRIP * p->mass * 9.81f * frac;
     s->spinning = 0;
