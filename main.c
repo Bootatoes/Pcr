@@ -33,32 +33,6 @@ static void rect(int x, int y, int w, int h, unsigned int c) {
     vb[vn++] = (Vtx){c, x + w, y + h, 0};
 }
 
-static const char *art[11] = {
- "..........KKKKKKKKKK............",
- ".........KHHHHHHHHHHK...........",
- "........KBWWWWKBKWWWBK..........",
- "KKK....KBWWWWWKBKWWWWBK.........",
- "KHHK..KBWWWWWWKBKWWWWWBKK.......",
- ".KBKKKBBBBBBBBBBBBBBBBBBBKKKKK..",
- ".KHHHHHHHHHHHHHHHHHHHHHHHHHHHHK.",
- "KRBBBBBBBBBBBBBKKBBBBBBBBBBBBYYK",
- "KRBBBBBBBBBBBBBBBBBBBBBBBBBBBBYK",
- "KDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDK",
- ".KKKKKKKKKKKKKKKKKKKKKKKKKKKKKK." };
-
-static const char *hatch[11] = {
- "................................",
- ".....KKKKKKKKKKKKKK.............",
- "....KHHHHHHHHHHHHHHK............",
- "...KBWWWWWWKBKWWWWWBK...........",
- "..KBWWWWWWWKBKWWWWWWBK..........",
- ".KBBBBBBBBBBBBBBBBBBBBKKKKKK....",
- ".KHHHHHHHHHHHHHHHHHHHHHHHHHHKK..",
- "KRBBBBBBBBBBBBBKKBBBBBBBBBBBYYK.",
- "KRBBBBBBBBBBBBBBBBBBBBBBBBBBBBK.",
- "KDDDDDDDDDDDDDDDDDDDDDDDDDDDDDK.",
- ".KKKKKKKKKKKKKKKKKKKKKKKKKKKKK.." };
-
 static void disc(int cx, int cy, int r, unsigned int c) {
     int dy, w;
     for (dy = -r; dy < r; dy++) {
@@ -67,22 +41,36 @@ static void disc(int cx, int cy, int r, unsigned int c) {
     }
 }
 
-static void car(int x, int y, unsigned int body, int spin, int fwd) {
-    int r, c, i, n;
-    const char **a = fwd ? hatch : art;
-    unsigned int dark = 0xff000000u | ((body >> 1) & 0x7f7f7f);
-    unsigned int light = body | 0x00606060;
+/* tail row, rear window base, roof start, roof end, windscreen base, roof row, hood row, wing */
+static const unsigned char SHAPE[8][8] = {
+    {3,1,4,17,22,1,5,0},  {5,2,8,13,18,2,5,0},  {4,6,10,18,22,1,5,1}, {4,6,9,19,23,1,5,2},
+    {4,4,11,16,21,2,6,2}, {4,5,10,17,20,2,4,1}, {5,3,9,13,18,3,6,0},  {4,7,10,19,23,2,4,2} };
+
+static void car(int x, int y, int id, unsigned int body, int spin) {
+    const unsigned char *p = SHAPE[id];
+    int c, i, top, px;
+    unsigned int dark = 0xff000000u | ((body >> 1) & 0x7f7f7f), light = body | 0x00606060, edge = RGB(15,15,20);
     rect(x + 4, y + 40, 90, 4, RGB(25,25,30));     /* shadow */
-    for (r = 0; r < 11; r++)
-        for (c = 0; c < 32; c += n) {
-            char p = a[r][c];
-            for (n = 1; c + n < 32 && a[r][c + n] == p; n++);
-            if (p == '.') continue;
-            rect(x + c * 3, y + r * 3, n * 3, 3,
-                p == 'B' ? body : p == 'H' ? light : p == 'D' ? dark :
-                p == 'W' ? RGB(130,205,235) : p == 'Y' ? RGB(255,235,130) :
-                p == 'R' ? RGB(255,60,60) : RGB(15,15,20));
-        }
+    for (c = 0; c < 32; c++) {
+        if (c < p[1]) top = p[0];
+        else if (c < p[2]) top = p[0] + (p[5] - p[0]) * (c - p[1] + 1) / (p[2] - p[1] + 1);
+        else if (c <= p[3]) top = p[5];
+        else if (c < p[4]) top = p[5] + (p[6] - p[5]) * (c - p[3]) / (p[4] - p[3]);
+        else top = p[6];
+        if (c == 0 || c == 31) top++;
+        px = x + c * 3;
+        rect(px, y + top * 3, 3, (11 - top) * 3, edge);
+        rect(px, y + top * 3 + 3, 3, (9 - top) * 3, c == 0 || c == 31 ? edge : body);
+        if (c > p[1] && c < p[4] && top < 4 && c != (p[2] + p[3]) / 2)
+            rect(px, y + top * 3 + 3, 3, (4 - top) * 3, RGB(130,205,235));
+        if (c > 0 && c < 31) { rect(px, y + 18, 3, 3, light); rect(px, y + 27, 3, 3, dark); }
+    }
+    if (p[7]) {                                    /* rear wing */
+        rect(x + 3, y + p[0] * 3 - p[7] * 3, 3, p[7] * 3, edge);
+        rect(x - 3, y + p[0] * 3 - p[7] * 3 - 3, 15, 3, dark);
+    }
+    rect(x + 3, y + 21, 3, 4, RGB(255,60,60));     /* lights */
+    rect(x + 87, y + 21, 6, 3, RGB(255,235,130));
     for (i = 21; i <= 75; i += 54) {               /* wheels */
         disc(x + i, y + 32, 11, RGB(15,15,18));
         disc(x + i, y + 32, 7, RGB(190,195,205));
@@ -129,8 +117,6 @@ static const struct { const char *name; float hp, mass, mu; int layout; float fi
     {"03 MUSTANG", 450, 1700, 1.05f, 1, 3.5f, RGB(40,150,80)},
     {"06 CORVETTE", 500, 1500, 1.08f, 1, 3.4f, RGB(150,50,200)},
     {"SKYLINE R34", 550, 1550, 1.10f, 2, 3.6f, RGB(30,60,170)} };
-
-enum { MENU, COUNT, RACE, RESULT };
 
 static float stage_hp(int c, int st) {
     float hp = CARS[c].hp;
@@ -181,8 +167,29 @@ static void save_game(void) {
     if (f) { fwrite(&sv, sizeof sv, 1, f); fclose(f); }
 }
 
+enum { HOME, MENU, GARAGE, DEALER, COUNT, RACE, RESULT };
+
+static const int PRICE[8] = {0, 1200, 3000, 4000, 6000, 7000, 9000, 12000};
+static unsigned char own[8] = {1};
+
+static void save_cars(void) {
+    FILE *f = fopen("cars.dat", "wb");
+    if (f) { fwrite(own, sizeof own, 1, f); fclose(f); }
+}
+static void load_cars(void) {
+    FILE *f = fopen("cars.dat", "rb");
+    int i;
+    if (f) { if (fread(own, sizeof own, 1, f) != 1) own[0] = 1; fclose(f); }
+    for (i = 0; i < 8; i++) if (sv.up[i][0] + sv.up[i][1] + sv.up[i][2]) own[i] = 1; /* keep cars you upgraded */
+    own[0] = 1;
+}
+static int next_own(int c, int d) {
+    do c = (c + d + 8) % 8; while (!own[c]);
+    return c;
+}
+
 int main(void) {
-    int state = MENU, sel = 0, rsel = 1, stage = 1, tc = 1, autom = 0, i, msgT = 0, frame = 0, won = 0, prize = 0;
+    int home = 0, shop = 0, part = 0, noson = 0, state = HOME, sel = 0, rsel = 1, stage = 1, tc = 1, autom = 0, i, msgT = 0, frame = 0, won = 0, prize = 0;
     const char *msg = "";
     float t = 0, mine = 0, theirs = 0, best = 0;
     unsigned int old = 0, seed = 1;
@@ -196,6 +203,7 @@ int main(void) {
     if (th >= 0) sceKernelStartThread(th, 0, 0);
     scePowerSetClockFrequency(333, 333, 166);
     load_game();
+    load_cars();
 
     pspDebugScreenInitEx(0, PSP_DISPLAY_PIXEL_FORMAT_8888, 0);
     pspDebugScreenEnableBackColor(0);
@@ -218,24 +226,44 @@ int main(void) {
         seed++;
         if (hit & PSP_CTRL_TRIANGLE) autom = !autom;
 
-        if (state == MENU) {
-            if (hit & PSP_CTRL_UP) sel = (sel + 7) % 8;
-            if (hit & PSP_CTRL_DOWN) sel = (sel + 1) % 8;
-            if ((hit & PSP_CTRL_LEFT) && stage > 1) stage--;
-            if ((hit & PSP_CTRL_RIGHT) && stage < 3) stage++;
+        int d = (hit & PSP_CTRL_DOWN) ? 1 : (hit & PSP_CTRL_UP) ? -1 : 0;
+        int side = (hit & PSP_CTRL_RIGHT) ? 1 : (hit & PSP_CTRL_LEFT) ? -1 : 0;
+        int ok = (hit & PSP_CTRL_CROSS) != 0, back = (hit & PSP_CTRL_CIRCLE) != 0, go = 0;
+
+        if (state == HOME) {
+            home = (home + d + 3) % 3;
+            if (ok) state = home == 0 ? MENU : home == 1 ? GARAGE : DEALER;
+        } else if (state == MENU) {
+            if (d) sel = next_own(sel, d);
+            if (stage + side >= 1 && stage + side <= 3) stage += side;
             if (hit & PSP_CTRL_SELECT) tc = !tc;
-            int k = (hit & PSP_CTRL_SQUARE) ? 0 : (hit & PSP_CTRL_LTRIGGER) ? 1 : (hit & PSP_CTRL_RTRIGGER) ? 2 : -1;
-            if (k >= 0 && sv.up[sel][k] < 3 && sv.cash >= 300 * (sv.up[sel][k] + 1)) {
-                sv.cash -= 300 * (sv.up[sel][k] + 1);
-                sv.up[sel][k]++;
+            if (back) state = HOME;
+            else go = ok;
+        } else if (state == GARAGE) {
+            part = (part + d + 3) % 3;
+            if (side) sel = next_own(sel, side);
+            if (ok && sv.up[sel][part] < 3 && sv.cash >= 300 * (sv.up[sel][part] + 1)) {
+                sv.cash -= 300 * (sv.up[sel][part] + 1);
+                sv.up[sel][part]++;
                 save_game();
             }
+            if (back) state = HOME;
+        } else if (state == DEALER) {
+            shop = (shop + d + 8) % 8;
+            if (ok && !own[shop] && sv.cash >= PRICE[shop]) {
+                sv.cash -= PRICE[shop];
+                own[shop] = 1;
+                sel = shop;
+                save_game();
+                save_cars();
+            }
+            if (back) state = HOME;
+        } else if (state == RESULT) {
+            if (back) { state = HOME; sim_reset(&me); sim_reset(&rv); }
+            else go = ok;
         }
-        if (state == RESULT && (hit & PSP_CTRL_CIRCLE)) {
-            state = MENU;
-            sim_reset(&me);
-            sim_reset(&rv);
-        } else if ((state == MENU || state == RESULT) && (hit & PSP_CTRL_CROSS)) {
+        if (go) {
+            noson = 0;
             ms = (Spec){stage_hp(sel, sv.up[sel][0]), CARS[sel].mass,
                         CARS[sel].mu * (1 + 0.08f * sv.up[sel][1]), CARS[sel].fin, CARS[sel].layout, tc};
             rs = ms;                              /* rival: your car, tuned to the difficulty */
@@ -261,6 +289,8 @@ int main(void) {
                 else { me.bonus = -0.10f; msg = "BOGGED"; }
             }
         } else if (state == RACE) {
+            if (back) noson = !noson;                 /* tap O: nitro on/off */
+            if (me.nos <= 0) noson = 0;
             if (!autom && me.shiftT <= 0) {
                 if ((hit & PSP_CTRL_RTRIGGER) && me.gear < 5) {
                     msgT = 45; me.bonus = 0; me.bonusT = 0;
@@ -274,7 +304,7 @@ int main(void) {
             for (i = 0; i < 2; i++) {
                 t += 1.0f / 120;
                 sim_step(&me, &ms, gas && !mine, mine > 0 || (pad.Buttons & PSP_CTRL_SQUARE),
-                         pad.Buttons & PSP_CTRL_CIRCLE, autom, 1.0f / 120);
+                         noson && !mine, autom, 1.0f / 120);
                 sim_step(&rv, &rs, t > 0.1f, 0, 0, 1, 1.0f / 120);
                 if (!mine && me.pos >= QUARTER) mine = t;
                 if (!theirs && rv.pos >= QUARTER) theirs = t;
@@ -292,24 +322,27 @@ int main(void) {
         sceGuStart(GU_DIRECT, list);
         begin();
         frame++;
-        int boost = state == RACE && (pad.Buttons & PSP_CTRL_CIRCLE) && me.nos > 0;
+        int boost = state == RACE && noson && !mine && me.nos > 0;
         ox = boost ? (frame & 2) - 1 : 0; oy = boost ? (frame & 1) : 0;
         scenery(me.pos);
         if (state == RACE && me.vel > 30)          /* speed lines */
             for (i = 0; i < 10; i++)
                 rect(480 - (frame * 23 + i * 97) % 560, 130 + (i * 53) % 135, (int)me.vel / 2, 1, RGB(170,170,190));
-        rect(96 + (int)((QUARTER - me.pos) * 20), 120, 8, 152, RGB(255,255,255));
-        if (state == MENU) {
-            rect(110, 8, 260, 108, RGB(15,18,30));
-            rect(112, 24 + sel * 8, 256, 8, RGB(40,100,200));
-            car(192, 190, CARS[sel].col, 0, CARS[sel].layout == 0);
+        if (state >= COUNT) rect(96 + (int)((QUARTER - me.pos) * 20), 120, 8, 152, RGB(255,255,255));
+        if (state < COUNT) {
+            int id = state == DEALER ? shop : sel;
+            rect(96, 8, 288, 140, RGB(15,18,30));
+            if (state == HOME) rect(150, 48 + home * 24, 180, 8, RGB(40,100,200));
+            else if (state == GARAGE) rect(100, 64 + part * 16, 280, 8, RGB(40,100,200));
+            else rect(100, 40 + (state == DEALER ? shop : sel) * 8, 280, 8, RGB(40,100,200));
+            car(192, 190, id, CARS[id].col, 0);
         } else {
-            car(24 + (int)((rv.pos - me.pos) * 20), 142, CARS[rsel].col, (int)rv.pos & 1, CARS[rsel].layout == 0);
+            car(24 + (int)((rv.pos - me.pos) * 20), 142, rsel, CARS[rsel].col, (int)rv.pos & 1);
             if (boost) {                           /* nitrous flame */
                 rect(2 + (frame & 3) * 2, 230, 24, 6, RGB(60,140,255));
                 rect(14, 232, 12, 2, RGB(230,250,255));
             }
-            car(24, 204, CARS[sel].col, (int)me.pos & 1, CARS[sel].layout == 0);
+            car(24, 204, sel, CARS[sel].col, (int)me.pos & 1);
             rect(140, 28, 200, 8, RGB(20,20,20));
             i = state == COUNT ? 4000 : 6500;      /* target zone */
             rect(140 + i * 200 / 7200, 24, (state == COUNT ? 1200 : 550) * 200 / 7200, 3, RGB(255,230,60));
@@ -322,23 +355,43 @@ int main(void) {
                          t > -3 + i ? RGB(250,190,30) : RGB(70,60,40));
         }
         ox = oy = 0;
-        if (state == MENU) {
-            TEXT(22, 1, "SELECT YOUR CAR");
-            for (i = 0; i < 8; i++) TEXT(15, 3 + i, "%-16s %4d HP", CARS[i].name, (int)stage_hp(i, sv.up[i][0]));
-            TEXT(1, 16, "CASH $%d", sv.cash);
-            static const char *part[3] = { "[] ENGINE", "L  TIRES ", "R  NITRO " };
-            for (i = 0; i < 3; i++) {
-                int lv = sv.up[sel][i];
-                if (lv < 3) TEXT(1, 18 + i, "%s  LV %d  buy $%d", part[i], lv, 300 * (lv + 1));
-                else TEXT(1, 18 + i, "%s  LV 3  MAX", part[i]);
+        if (state < COUNT) {
+            TEXT(1, 32, "CASH $%d", sv.cash);
+            if (state == HOME) {
+                TEXT(24, 2, "PIXEL DRAG");
+                TEXT(26, 6, "RACE");
+                TEXT(26, 9, "GARAGE");
+                TEXT(26, 12, "DEALERSHIP");
+                TEXT(30, 32, "UP/DOWN  X = select");
+            } else if (state == MENU) {
+                TEXT(22, 2, "SELECT YOUR CAR");
+                for (i = 0; i < 8; i++)
+                    if (own[i]) TEXT(15, 5 + i, "%-16s %4d HP", CARS[i].name, (int)stage_hp(i, sv.up[i][0]));
+                TEXT(15, 15, "RIVAL %d  (left/right)", stage);
+                TEXT(1, 30, "TC %s (select)  %s (triangle)", tc ? "ON" : "OFF", autom ? "AUTO" : "MANUAL");
+                TEXT(30, 32, "X = race  O = back");
+            } else if (state == GARAGE) {
+                static const char *pn[3] = { "ENGINE", "TIRES", "NITRO" };
+                TEXT(22, 2, "GARAGE");
+                TEXT(18, 4, "< %s >", CARS[sel].name);
+                for (i = 0; i < 3; i++) {
+                    int lv = sv.up[sel][i];
+                    if (lv < 3) TEXT(14, 8 + i * 2, "%-7s LV %d  buy $%d", pn[i], lv, 300 * (lv + 1));
+                    else TEXT(14, 8 + i * 2, "%-7s LV 3  MAX", pn[i]);
+                }
+                TEXT(22, 32, "left/right car  X = buy  O = back");
+            } else {
+                TEXT(22, 2, "DEALERSHIP");
+                for (i = 0; i < 8; i++) {
+                    if (own[i]) TEXT(15, 5 + i, "%-16s OWNED", CARS[i].name);
+                    else TEXT(15, 5 + i, "%-16s $%d", CARS[i].name, PRICE[i]);
+                }
+                TEXT(30, 32, "X = buy  O = back");
             }
-            TEXT(1, 30, "RIVAL %d (left/right)  TC %s (select)  %s (triangle)",
-                 stage, tc ? "ON" : "OFF", autom ? "AUTO" : "MANUAL");
-            TEXT(22, 32, "X = RACE");
         } else {
             TEXT(1, 1, "GEAR %d  %3d KM/H", me.gear + 1, (int)(me.vel * 3.6f));
             TEXT(46, 1, "%d M", me.pos < QUARTER ? (int)(QUARTER - me.pos) : 0);
-            TEXT(1, 32, "X gas  O nos  [] brake  L/R shift");
+            TEXT(1, 32, "X gas  O nitro on/off  [] brake  L/R shift");
             if (msgT > 0) { msgT--; TEXT(27, 8, "%s", msg); }
             if (state == RESULT) {
                 TEXT(22, 8, won ? "YOU WIN!" : "YOU LOSE");
