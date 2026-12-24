@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include "sim.h"
+#include "audio.h"
 
 PSP_MODULE_INFO("PixelDrag", 0, 1, 0);
 PSP_MAIN_THREAD_ATTR(THREAD_ATTR_USER);
@@ -225,6 +226,8 @@ int main(void) {
     load_game();
     load_cars();
     load_tune();
+    snd_start();
+    int lastGear = 0, lastGas = 0;
 
     pspDebugScreenInitEx(0, PSP_DISPLAY_PIXEL_FORMAT_8888, 0);
     pspDebugScreenEnableBackColor(0);
@@ -329,7 +332,11 @@ int main(void) {
                     else { me.shiftT = 0.22f; msg = "EARLY"; }
                     me.gear++;
                 }
-                if ((hit & PSP_CTRL_LTRIGGER) && me.gear > 0) { me.gear--; me.shiftT = 0.14f; }
+                if ((hit & PSP_CTRL_LTRIGGER) && me.gear > 0) {
+                    /* refuse a downshift that would over-rev the engine */
+                    if (me.rpm * GEARS[me.gear - 1] / GEARS[me.gear] > RED_RPM) { msg = "TOO FAST"; msgT = 45; }
+                    else { me.gear--; me.shiftT = 0.14f; }
+                }
             }
             for (i = 0; i < 2; i++) {
                 t += 1.0f / 120;
@@ -350,6 +357,20 @@ int main(void) {
         }
 
         sceGuStart(GU_DIRECT, list);
+        {   /* feed the sound thread */
+            int gas = (pad.Buttons & PSP_CTRL_CROSS) != 0;
+            int live = state == COUNT || (state == RACE && !mine);
+            if (state == RACE && me.gear != lastGear) { snd_clunk++; if (me.gear > lastGear) snd_bov++; }
+            else if (state == RACE && lastGas && !gas && me.boost > 0.5f) snd_bov++;
+            lastGear = me.gear;
+            lastGas = gas;
+            snd_on = live ? 1.0f : 0.0f;
+            snd_gas = gas && !(me.limiter && (frame & 2));   /* limiter stutter */
+            snd_rpm = me.rpm;
+            snd_boost = state == RACE ? me.boost : 0;
+            snd_nos = state == RACE && noson && !mine && me.nos > 0;
+        }
+
         begin();
         frame++;
         int boost = state == RACE && noson && !mine && me.nos > 0;
